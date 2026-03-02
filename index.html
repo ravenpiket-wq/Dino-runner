@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<title>Dino Runner Ultimate</title>
+<style>
+html,body{
+    margin:0;
+    padding:0;
+    overflow:hidden;
+    font-family:Arial, sans-serif;
+    /* sky gradient */
+    background:linear-gradient(#87CEEB,#f4d28c);
+}
+canvas{display:block;}
+button{
+    padding:10px 25px;
+    font-size:16px;
+    border:none;
+    border-radius:8px;
+    cursor:pointer;
+    background:#222;
+    color:white;
+    margin:5px;
+}
+#menu,#shop{
+    position:absolute;
+    width:100%;
+    height:100%;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    align-items:center;
+    background:inherit;
+}
+#shop{display:none;}
+#highscore{
+    position:absolute;
+    bottom:20px;
+    left:20px;
+    font-size:18px;
+}
+#fullscreenBtn{
+    position:absolute;
+    bottom:20px;
+    right:20px;
+}
+#gameUI{
+    position:absolute;
+    top:20px;
+    left:20px;
+    display:none;
+}
+#exitBtn{background:#c0392b;}
+#score{
+    position:absolute;
+    top:20px;
+    right:30px;
+    font-size:20px;
+    display:none;
+}
+#coinDisplay{
+    position:absolute;
+    top:50px;
+    right:30px;
+    font-size:18px;
+    display:none;
+}
+.skin{
+    display:inline-block;
+    padding:8px 12px;
+    margin:5px;
+    background:#333;
+    color:white;
+    cursor:pointer;
+    border-radius:6px;
+}
+</style>
+</head>
+<body>
+
+<div id="menu">
+    <h1>Dino Runner</h1>
+    <button onclick="playButton();startGame()">Start</button>
+    <button onclick="playButton();openShop()">Shop</button>
+    <div id="highscore"></div>
+    <button id="fullscreenBtn" onclick="playButton();toggleFullscreen()">Fullscreen</button>
+</div>
+
+<div id="shop">
+    <h1>Shop</h1>
+    <div id="skins"></div>
+    <button onclick="playButton();closeShop()">Terug</button>
+</div>
+
+<div id="gameUI">
+    <button id="exitBtn" onclick="playButton();exitGame()">Exit</button>
+</div>
+
+<div id="score"></div>
+<div id="coinDisplay"></div>
+
+<canvas id="game"></canvas>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+function resize(){
+    canvas.width=window.innerWidth;
+    canvas.height=window.innerHeight;
+}
+window.addEventListener("resize",resize);
+resize();
+
+/* ================= AUDIO & SFX ================= */
+const music=new Audio("https://cdn.pixabay.com/download/audio/2022/03/15/audio_5f3c5c7e2b.mp3?filename=arcade-music-loop-110624.mp3");
+music.loop=true;
+music.volume=0.4;
+// effects
+const jumpSound = new Audio("https://cdn.pixabay.com/download/audio/2021/08/04/audio_4f4bee3af9.mp3?filename=jump-1-6299.mp3");
+jumpSound.volume=0.5;
+const coinSound = new Audio("https://cdn.pixabay.com/download/audio/2021/08/04/audio_ba384058e4.mp3?filename=coin-5860.mp3");
+coinSound.volume=0.5;
+const buttonSound = new Audio("https://cdn.pixabay.com/download/audio/2021/08/04/audio_9a0e5a8cf6.mp3?filename=button-16-6562.mp3");
+buttonSound.volume=0.5;
+/* ========================================= */
+
+let groundHeight=130;
+let running=false;
+let speed=8;
+let score=0;
+let highscore=parseInt(localStorage.getItem("highscore"))||0;
+let coins=parseInt(localStorage.getItem("coins"))||0;
+let owned=JSON.parse(localStorage.getItem("owned"))||["black"];
+let currentSkin=localStorage.getItem("skin")||"black";
+
+let player={
+    x:150,
+    y:0,
+    width:70,
+    height:70,
+    dy:0,
+    gravity:0.8,
+    jumpPower:-18,
+    jumps:0,
+    maxJumps:2
+};
+
+let obstacles=[];
+let coinObjects=[];
+let sparks=[];                 // ✨ particles for sparkle effect
+
+function saveData(){
+    localStorage.setItem("coins",coins);
+    localStorage.setItem("owned",JSON.stringify(owned));
+    localStorage.setItem("skin",currentSkin);
+    localStorage.setItem("highscore",highscore);
+}
+
+function updateHighscore(){
+    document.getElementById("highscore").innerText="Highscore: "+highscore;
+}
+updateHighscore();
+
+// shop-related data & rendering
+const allSkins = [
+    {name:"black", color:"#000", price:0},
+    {name:"blue", color:"#3498db", price:15},
+    {name:"red", color:"#c0392b", price:15},
+    {name:"green", color:"#27ae60", price:15},
+    {name:"pink", color:"#e91e63", price:15},
+    {name:"purple", color:"#9b59b6", price:15},
+    {name:"orange", color:"#e67e22", price:15},
+    {name:"yellow", color:"#f1c40f", price:15},
+    {name:"rainbow", color:"rainbow", price:30}
+];
+
+function renderSkins(){
+    const container = document.getElementById("skins");
+    container.innerHTML = "";
+    allSkins.forEach(s=>{
+        const el = document.createElement("div");
+        el.className = "skin";
+        el.style.background = s.color==="rainbow"?"linear-gradient(red,orange,yellow,green,blue,purple)":s.color;
+        el.innerText = s.name + (owned.includes(s.name)?" (owned)":" - " + s.price + "⚡");
+        el.onclick = ()=>{
+            playButton();
+            if(owned.includes(s.name)){
+                currentSkin = s.name;
+                saveData();
+                renderSkins();
+            } else if(coins>=s.price){
+                coins -= s.price;
+                owned.push(s.name);
+                currentSkin = s.name;
+                saveData();
+                updateUI();
+                renderSkins();
+            }
+        };
+        container.appendChild(el);
+    });
+}
+
+function updateUI(){
+    document.getElementById("coinDisplay").innerText="Coins: "+coins;
+}
+
+function playButton(){
+    buttonSound.currentTime=0;
+    buttonSound.play();
+}
+
+// call renderSkins when opening shop
+function openShop(){
+    document.getElementById("menu").style.display="none";
+    document.getElementById("shop").style.display="flex";
+    renderSkins();
+}
+
+function toggleFullscreen(){
+    if(!document.fullscreenElement){
+        document.documentElement.requestFullscreen();
+    }else{
+        document.exitFullscreen();
+    }
+}
+
+// shop visibility helpers – fix from user report
+// openShop defined earlier (with renderSkins)
+function closeShop(){
+    document.getElementById("shop").style.display="none";
+    document.getElementById("menu").style.display="flex";
+}
+
+function startGame(){
+    document.getElementById("menu").style.display="none";
+    document.getElementById("gameUI").style.display="block";
+    document.getElementById("score").style.display="block";
+    document.getElementById("coinDisplay").style.display="block";
+    resetGame();
+    updateUI();
+    running=true;
+    music.currentTime=0;
+    music.play();
+    loop();
+}
+
+function exitGame(){
+    running=false;
+    music.pause();
+    if(score>highscore){
+        highscore=score;
+        saveData();
+        updateHighscore();
+    }
+    document.getElementById("menu").style.display="flex";
+    document.getElementById("gameUI").style.display="none";
+    document.getElementById("score").style.display="none";
+    document.getElementById("coinDisplay").style.display="none";
+}
+
+function resetGame(){
+    obstacles=[];
+    coinObjects=[];
+    sparks=[];
+    speed=8;
+    score=0;
+    player.y=canvas.height-groundHeight-player.height;
+    player.dy=0;
+    player.jumps=0;
+}
+
+/* ================= BACKGROUND & CLOUDS ================= */
+function drawSky(){
+    let grad=ctx.createLinearGradient(0,0,0,canvas.height);
+    grad.addColorStop(0,"#87CEEB");
+    grad.addColorStop(1,"#f4d28c");
+    ctx.fillStyle=grad;
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+}
+
+// softly rolling hills in the distance
+function drawHills(){
+    let time = Date.now()/1000;
+    ctx.fillStyle="#7ec850";
+    for(let i=-300;i<canvas.width+300;i+=600){
+        let x = i + (time*50)%600;
+        ctx.beginPath();
+        ctx.ellipse(x, canvas.height-groundHeight-20, 400, 120, 0, Math.PI, 0);
+        ctx.fill();
+    }
+}
+
+let cloudTimer=0;
+function drawClouds(){
+    cloudTimer+=0.01;
+    ctx.fillStyle="rgba(255,255,255,0.8)";
+    for(let i=0;i<5;i++){
+        let cx=(i*300+ (cloudTimer*30))% (canvas.width+200) -100;
+        ctx.beginPath();
+        ctx.ellipse(cx,80 + Math.sin(i+cloudTimer)*20,60,30,0,0,Math.PI*2);
+        ctx.ellipse(cx+40,80 + Math.sin(i+cloudTimer+1)*20,50,25,0,0,Math.PI*2);
+        ctx.fill();
+    }
+}
+/* ========================================== */
+
+function drawGround(){
+    ctx.fillStyle="#e6c27a";
+    ctx.fillRect(0,canvas.height-groundHeight,canvas.width,groundHeight);
+
+    // simple stone texture
+    ctx.fillStyle="#d4aa5a";
+    for(let i=0;i<canvas.width;i+=10){
+        ctx.fillRect(i,canvas.height-groundHeight+Math.random()*25,3,3);
+    }
+    // blades of grass along top edge
+    ctx.fillStyle="#6ab04c";
+    for(let i=0;i<canvas.width;i+=15){
+        ctx.beginPath();
+        ctx.moveTo(i, canvas.height-groundHeight);
+        ctx.lineTo(i+5, canvas.height-groundHeight-10 - Math.random()*10);
+        ctx.lineTo(i+10, canvas.height-groundHeight);
+        ctx.fill();
+    }
+}
+
+function getSkinColor(){
+    if(currentSkin==="rainbow"){
+        let g=ctx.createLinearGradient(player.x,0,player.x+60,0);
+        g.addColorStop(0,"red");
+        g.addColorStop(0.2,"orange");
+        g.addColorStop(0.4,"yellow");
+        g.addColorStop(0.6,"green");
+        g.addColorStop(0.8,"blue");
+        g.addColorStop(1,"purple");
+        return g;
+    }
+    return currentSkin;
+}
+
+function drawDino(){
+    ctx.save();
+    if(currentSkin==="rainbow"){
+        ctx.shadowColor="white";
+        ctx.shadowBlur=20;
+    }
+    ctx.fillStyle=getSkinColor();
+
+    // body/head
+    ctx.fillRect(player.x,player.y+20,50,35);
+    ctx.fillRect(player.x+40,player.y,35,30);
+    // tail
+    ctx.fillRect(player.x-15, player.y+30, 15, 10);
+
+    ctx.fillStyle="white";
+    ctx.fillRect(player.x+60,player.y+8,6,6);
+    ctx.fillStyle="black";
+    ctx.fillRect(player.x+62,player.y+10,2,2);
+
+    ctx.fillStyle=getSkinColor();
+    let legOffset=Math.sin(Date.now()/120)*6;
+    ctx.fillRect(player.x+10,player.y+55+legOffset,10,20);
+    ctx.fillRect(player.x+30,player.y+55-legOffset,10,20);
+
+    ctx.restore();
+}
+
+/* ================= BIG DETAILED COINS ================= */
+function spawnCoin(){
+    coinObjects.push({
+        x:canvas.width,
+        y:canvas.height-groundHeight-150-Math.random()*120,
+        size:34,
+        angle:0
+    });
+}
+
+function drawCoins(){
+    coinObjects.forEach(c=>{
+        c.angle+=0.08;
+        ctx.save();
+        ctx.translate(c.x,c.y);
+        ctx.rotate(c.angle);
+
+        ctx.shadowColor="rgba(0,0,0,0.2)";
+        ctx.shadowBlur=8;
+
+        // outer rim
+        ctx.fillStyle="#c9a227";
+        ctx.beginPath();
+        ctx.arc(0,0,c.size/2,0,Math.PI*2);
+        ctx.fill();
+
+        // inner circle
+        ctx.fillStyle="gold";
+        ctx.beginPath();
+        ctx.arc(0,0,c.size/2-4,0,Math.PI*2);
+        ctx.fill();
+
+        // shine
+        ctx.fillStyle="rgba(255,255,255,0.6)";
+        ctx.beginPath();
+        ctx.arc(-5,-5,6,0,Math.PI*2);
+        ctx.fill();
+
+        ctx.restore();
+    });
+}
+/* ======================================================= */
+
+function spawnObstacle(){
+    let height=60+Math.random()*50;
+    obstacles.push({
+        x:canvas.width,
+        y:canvas.height-groundHeight-height,
+        width:35,
+        height:height
+    });
+}
+
+function drawCactus(o){
+    ctx.save();
+    ctx.shadowColor="rgba(0,0,0,0.3)";
+    ctx.shadowBlur=8;
+    ctx.fillStyle="#1e8449";
+    ctx.fillRect(o.x,o.y,o.width,o.height);
+    ctx.fillRect(o.x-15,o.y+25,15,20);
+    ctx.fillRect(o.x+o.width,o.y+40,15,20);
+
+    ctx.fillStyle="#145a32";
+    for(let i=0;i<o.height;i+=8){
+        ctx.fillRect(o.x+5,o.y+i,3,3);
+        ctx.fillRect(o.x+20,o.y+i+4,3,3);
+    }
+    ctx.restore();
+}
+
+function updatePlayer(){
+    player.y+=player.dy;
+    player.dy+=player.gravity;
+    let groundY=canvas.height-groundHeight-player.height;
+    if(player.y>=groundY){
+        player.y=groundY;
+        player.dy=0;
+        player.jumps=0;
+    }
+}
+
+function updateObstacles(){
+    obstacles.forEach(o=>o.x-=speed);
+    obstacles=obstacles.filter(o=>o.x>0);
+}
+
+function updateCoins(){
+    coinObjects.forEach(c=>c.x-=speed);
+    coinObjects=coinObjects.filter(c=>c.x>0);
+}
+
+function spawnSparks(x,y){
+    for(let i=0;i<12;i++){
+        sparks.push({
+            x:x,
+            y:y,
+            dx:(Math.random()-0.5)*4,
+            dy:(Math.random()-0.5)*4-2,
+            life:30,
+            alpha:1
+        });
+    }
+}
+
+function updateSparks(){
+    sparks.forEach(s=>{
+        s.x+=s.dx;
+        s.y+=s.dy;
+        s.dy+=0.1;
+        s.life--;
+        s.alpha = s.life/30;
+    });
+    sparks=sparks.filter(s=>s.life>0);
+}
+
+function drawSparks(){
+    sparks.forEach(s=>{
+        ctx.fillStyle="rgba(255,223,0,"+s.alpha+")";
+        ctx.fillRect(s.x,s.y,3,3);
+    });
+}
+
+function collision(){
+    for(let o of obstacles){
+        if(player.x<o.x+o.width &&
+           player.x+60>o.x &&
+           player.y<o.y+o.height &&
+           player.y+70>o.y){
+            exitGame();
+        }
+    }
+    coinObjects.forEach((c,i)=>{
+        if(Math.abs(player.x-c.x)<45 && Math.abs(player.y-c.y)<45){
+            coins++;
+            coinSound.currentTime=0;
+            coinSound.play();
+            spawnSparks(c.x,c.y);
+            coinObjects.splice(i,1);
+            saveData();
+        }
+    });
+}
+
+function loop(){
+    if(!running)return;
+
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    drawSky();
+    drawHills();
+    drawClouds();
+    drawGround();
+    updatePlayer();
+    updateObstacles();
+    updateCoins();
+    updateSparks();
+    collision();
+
+    drawDino();
+    obstacles.forEach(drawCactus);
+    drawCoins();
+    drawSparks();
+
+    score++;
+    if(score%1000===0){
+        coins+=5;
+        saveData();
+    }
+    speed+=0.002;
+
+    document.getElementById("score").innerText="Meters: "+score;
+    document.getElementById("coinDisplay").innerText="Coins: "+coins;
+
+    if(Math.random()<0.02)spawnObstacle();
+    if(Math.random()<0.02)spawnCoin();
+
+    requestAnimationFrame(loop);
+}
+
+document.addEventListener("keydown",e=>{
+    if(e.code==="Space" && player.jumps<player.maxJumps){
+        player.dy=player.jumpPower;
+        player.jumps++;
+        jumpSound.currentTime=0;
+        jumpSound.play();
+    }
+});
+</script>
+
+</body>
+</html>
